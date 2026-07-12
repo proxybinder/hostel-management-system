@@ -1,0 +1,187 @@
+{% extends 'hostel/base.html' %}
+{% block title %}Fees{% endblock %}
+
+{% block content %}
+<div class="page-header" style="display:flex;align-items:flex-start;justify-content:space-between">
+  <div>
+    <h2 id="fees-heading">My Fees</h2>
+    <p id="fees-subtitle">Your fee records and payment history</p>
+  </div>
+  <button class="btn btn-primary admin-only" id="add-fee-btn" style="display:none;" onclick="openModal('add-fee-modal')">
+    + Add fee record
+  </button>
+</div>
+
+<div id="alert-area"></div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th id="student-col" hidden>Student</th>
+          <th>Description</th>
+          <th>Amount</th>
+          <th>Due Date</th>
+          <th>Paid Date</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="fees-tbody">
+        <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--text-3)"><span class="spinner"></span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Add Fee Modal (admin only) -->
+<div class="modal-overlay admin-only" id="add-fee-modal" style="display:none;">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Add fee record</div>
+      <button class="modal-close" onclick="closeModal('add-fee-modal')">✕</button>
+    </div>
+    <div id="add-fee-alert"></div>
+    <div class="form-group">
+      <label class="form-label">Student</label>
+      <select class="form-control" id="fee-student-select">
+        <option value="">Select student…</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Amount (₹)</label>
+        <input type="number" class="form-control" id="fee-amount" placeholder="5000">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Due Date</label>
+        <input type="date" class="form-control" id="fee-due-date">
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Description</label>
+      <input type="text" class="form-control" id="fee-desc" placeholder="Monthly Hostel Fee — April 2026">
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
+      <button class="btn btn-secondary" onclick="closeModal('add-fee-modal')">Cancel</button>
+      <button class="btn btn-primary" id="add-fee-submit" onclick="addFee()">Add record</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let isAdmin = false;
+let allFees = [];
+
+async function loadFees() {
+  const user = getUser();
+  isAdmin = user?.is_staff;
+
+  if (isAdmin) {
+    document.getElementById('fees-heading').textContent = 'Fee Management';
+    document.getElementById('fees-subtitle').textContent = 'All student fee records';
+    document.getElementById('student-col').hidden = false;
+    await loadStudentOptions();
+  }
+
+  const data = await api('GET', '/fees/');
+  allFees = Array.isArray(data) ? data : (data?.results || []);
+  renderFees();
+}
+
+function renderFees() {
+  const tbody = document.getElementById('fees-tbody');
+  if (allFees.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state"><div class="empty-icon">💳</div><p>No fee records found</p></div></td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = allFees.map(f => `
+    <tr>
+      ${isAdmin ? `<td style="font-weight:500">${f.student_name || f.student}</td>` : ''}
+      <td>${f.description}</td>
+      <td style="font-family:'DM Mono',monospace">₹${parseFloat(f.amount).toLocaleString()}</td>
+      <td>${fmtDate(f.due_date)}</td>
+      <td>${f.paid_date ? fmtDate(f.paid_date) : '<span style="color:var(--text-3)">—</span>'}</td>
+      <td>${statusBadge(f.status)}</td>
+      <td>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${(f.status === 'pending' || f.status === 'overdue') && !isAdmin ? `<button class="btn btn-secondary btn-sm" onclick="payFee(${f.id}, this)">Pay now</button>` : ''}
+          ${f.status === 'paid' ? `<button class="btn btn-secondary btn-sm" onclick="downloadReceipt(${f.id})">Receipt</button>` : ''}
+          ${f.receipt_no ? `<span style="font-size:11px;color:var(--text-3);font-family:'DM Mono',monospace">${f.receipt_no}</span>` : ''}
+        </div>
+      </td>
+    </tr>`).join('');
+}
+
+async function payFee(id, btn) {
+  btn.disabled = true;
+  btn.textContent = 'Processing…';
+  const resp = await api('POST', `/fees/${id}/pay/`);
+  if (resp?.receipt_no) {
+    toast(`Payment successful — ${resp.receipt_no}`, 'success');
+    loadFees();
+  } else {
+    toast(resp?.error || 'Payment failed', 'error');
+    btn.disabled = false;
+    btn.textContent = 'Pay now';
+  }
+}
+
+async function downloadReceipt(id) {
+  const resp = await api('GET', `/fees/${id}/receipt/`, null, true);
+  if (!resp || !resp.ok) { toast('Could not download receipt', 'error'); return; }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `receipt_${id}.pdf`; a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function loadStudentOptions() {
+  const data = await api('GET', '/students/');
+  const students = Array.isArray(data) ? data : (data?.results || []);
+  const sel = document.getElementById('fee-student-select');
+  sel.innerHTML = `<option value="">Select student…</option>` +
+    students.map(s => `<option value="${s.id}">${s.name} (${s.email})</option>`).join('');
+}
+
+async function addFee() {
+  const student = document.getElementById('fee-student-select').value;
+  const amount = document.getElementById('fee-amount').value;
+  const due_date = document.getElementById('fee-due-date').value;
+  const description = document.getElementById('fee-desc').value;
+  const alertEl = document.getElementById('add-fee-alert');
+
+  if (!student || !amount || !due_date) {
+    alertEl.innerHTML = `<div class="alert alert-error">Please fill all required fields.</div>`;
+    return;
+  }
+
+  const btn = document.getElementById('add-fee-submit');
+  btn.disabled = true; btn.textContent = 'Adding…';
+
+  const resp = await api('POST', '/fees/', { student: parseInt(student), amount: parseFloat(amount), due_date, description });
+
+  if (resp?.id) {
+    toast('Fee record added', 'success');
+    closeModal('add-fee-modal');
+    alertEl.innerHTML = '';
+    document.getElementById('fee-student-select').value = '';
+    document.getElementById('fee-amount').value = '';
+    document.getElementById('fee-due-date').value = '';
+    document.getElementById('fee-desc').value = '';
+    loadFees();
+  } else {
+    alertEl.innerHTML = `<div class="alert alert-error">${JSON.stringify(resp) || 'Failed to add'}</div>`;
+  }
+
+  btn.disabled = false; btn.textContent = 'Add record';
+}
+
+loadFees();
+</script>
+{% endblock %}

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — HMS</title>
+  {% load static %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="{% static 'css/main.css' %}">
+</head>
+<body>
+
+<div class="login-page">
+  <div class="login-card">
+    <div class="login-logo">
+      <div class="mark"><span>H</span></div>
+      <h1>Hostel Management</h1>
+    </div>
+
+    <div id="alert-box"></div>
+
+    <div class="form-group">
+      <label class="form-label">Email address</label>
+      <input type="email" id="email" class="form-control" placeholder="you@hostel.com" autocomplete="email">
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Password</label>
+      <input type="password" id="password" class="form-control" placeholder="••••••••" autocomplete="current-password">
+    </div>
+
+    <button class="btn btn-primary" style="width:100%; justify-content:center; margin-top:4px" id="login-btn" onclick="doLogin()">
+      Sign in
+    </button>
+
+    <p style="font-size:12px; color:var(--text-3); margin-top:16px; text-align:center">
+      Contact your hostel admin if you don't have an account.
+    </p>
+  </div>
+</div>
+
+<script src="{% static 'js/main.js' %}"></script>
+<script>
+  // If already logged in go to dashboard
+  if (getToken()) window.location.href = '/dashboard/';
+
+  document.getElementById('password').addEventListener('keydown', e => {
+    if (e.key === 'Enter') doLogin();
+  });
+
+  async function doLogin() {
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+    const btn = document.getElementById('login-btn');
+    const alertBox = document.getElementById('alert-box');
+
+    if (!email || !password) {
+      alertBox.innerHTML = `<div class="alert alert-error">Please enter email and password.</div>`;
+      return;
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner"></span> Signing in…`;
+    alertBox.innerHTML = '';
+
+    const user = await login(email, password);
+
+    if (!user) {
+      alertBox.innerHTML = `<div class="alert alert-error">Invalid email or password.</div>`;
+      btn.disabled = false;
+      btn.innerHTML = 'Sign in';
+      return;
+    }
+
+    window.location.href = '/dashboard/';
+  }
+</script>
+</body>
+</html>

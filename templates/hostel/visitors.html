@@ -1,0 +1,192 @@
+{% extends 'hostel/base.html' %}
+{% block title %}Visitors{% endblock %}
+
+{% block content %}
+<div class="page-header" style="display:flex;align-items:flex-start;justify-content:space-between">
+  <div>
+    <h2>Visitor Log</h2>
+    <p id="visitor-subtitle">Loading…</p>
+  </div>
+  <button class="btn btn-primary" id="request-btn" onclick="openModal('request-modal')" hidden>
+    + Request visitor
+  </button>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th id="student-col" hidden>Student</th>
+          <th>Visitor</th>
+          <th>Phone</th>
+          <th>Purpose</th>
+          <th>Status</th>
+          <th>Requested</th>
+          <th>Check In</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="visitors-tbody">
+        <tr><td colspan="8" style="text-align:center;padding:32px"><span class="spinner"></span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Request visitor modal (student) -->
+<div class="modal-overlay" id="request-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Request visitor check-in</div>
+      <button class="modal-close" onclick="closeModal('request-modal')">✕</button>
+    </div>
+    <div id="request-alert"></div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Visitor name</label>
+        <input type="text" class="form-control" id="v-name" placeholder="Full name">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Phone</label>
+        <input type="text" class="form-control" id="v-phone" placeholder="9876543210">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Purpose</label>
+        <select class="form-control" id="v-purpose">
+          <option value="family">Family Visit</option>
+          <option value="friend">Friend Visit</option>
+          <option value="official">Official</option>
+          <option value="delivery">Delivery</option>
+          <option value="other">Other</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">ID proof (optional)</label>
+        <input type="text" class="form-control" id="v-id" placeholder="Aadhaar / PAN / Passport">
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-secondary" onclick="closeModal('request-modal')">Cancel</button>
+      <button class="btn btn-primary" id="request-submit" onclick="requestVisitor()">Submit request</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let isAdmin = false;
+
+async function loadVisitors() {
+  const freshProfile = await api('GET', '/students/profile/');
+  if (freshProfile) localStorage.setItem('user', JSON.stringify(freshProfile));
+  const user = freshProfile || getUser();
+  isAdmin = user?.is_staff;
+
+  if (isAdmin) {
+    document.getElementById('student-col').hidden = false;
+    document.getElementById('visitor-subtitle').textContent = 'All visitor requests — approve or reject';
+  } else {
+    document.getElementById('request-btn').hidden = false;
+    document.getElementById('visitor-subtitle').textContent = 'Your visitor requests and their status';
+  }
+
+  const data = await api('GET', '/visitors/');
+  const visitors = Array.isArray(data) ? data : (data?.results || []);
+  const tbody = document.getElementById('visitors-tbody');
+
+  if (visitors.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">🪪</div><p>${isAdmin ? 'No visitor requests yet' : 'You have no visitor requests. Click "+ Request visitor" to add one.'}</p></div></td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = visitors.map(v => `
+    <tr>
+      ${isAdmin ? `<td style="font-weight:500">${v.student_name || '—'}</td>` : ''}
+      <td style="font-weight:500">${v.visitor_name}</td>
+      <td>${v.visitor_phone || '—'}</td>
+      <td style="text-transform:capitalize">${v.purpose}</td>
+      <td>${visitorStatusBadge(v.status)}</td>
+      <td>${fmtDate(v.created_at)}</td>
+      <td>${v.check_in ? fmtDate(v.check_in) : '<span style="color:var(--text-3)">—</span>'}</td>
+      <td>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${isAdmin && v.status === 'pending'
+            ? `<button class="btn btn-secondary btn-sm" onclick="approveVisitor(${v.id}, this)">Approve</button>
+               <button class="btn btn-danger btn-sm" onclick="rejectVisitor(${v.id}, this)">Reject</button>`
+            : ''}
+          ${isAdmin && v.status === 'approved'
+            ? `<button class="btn btn-secondary btn-sm" onclick="checkOutVisitor(${v.id}, this)">Check out</button>`
+            : ''}
+          ${!isAdmin ? `<span style="font-size:12px;color:var(--text-3)">${v.status === 'pending' ? 'Awaiting admin approval' : v.status === 'rejected' ? 'Request rejected' : ''}</span>` : ''}
+        </div>
+      </td>
+    </tr>`).join('');
+}
+
+function visitorStatusBadge(status) {
+  const map = {
+    pending:     ['badge-amber', 'Pending'],
+    approved:    ['badge-green', 'Checked In'],
+    rejected:    ['badge-red',   'Rejected'],
+    checked_out: ['badge-gray',  'Checked Out'],
+  };
+  const [cls, label] = map[status] || ['badge-gray', status];
+  return `<span class="badge ${cls}">${label}</span>`;
+}
+
+async function requestVisitor() {
+  const payload = {
+    visitor_name:  document.getElementById('v-name').value.trim(),
+    visitor_phone: document.getElementById('v-phone').value.trim(),
+    purpose:       document.getElementById('v-purpose').value,
+    id_proof:      document.getElementById('v-id').value.trim(),
+  };
+  const alertEl = document.getElementById('request-alert');
+  if (!payload.visitor_name) {
+    alertEl.innerHTML = `<div class="alert alert-error">Visitor name is required.</div>`;
+    return;
+  }
+  const btn = document.getElementById('request-submit');
+  btn.disabled = true; btn.textContent = 'Submitting…';
+  const resp = await api('POST', '/visitors/request/', payload);
+  if (resp?.id) {
+    toast('Visitor request submitted — awaiting admin approval', 'success');
+    closeModal('request-modal');
+    alertEl.innerHTML = '';
+    document.getElementById('v-name').value = '';
+    document.getElementById('v-phone').value = '';
+    loadVisitors();
+  } else {
+    alertEl.innerHTML = `<div class="alert alert-error">${resp?.detail || 'Submission failed. Are you registered as a student?'}</div>`;
+  }
+  btn.disabled = false; btn.textContent = 'Submit request';
+}
+
+async function approveVisitor(id, btn) {
+  btn.disabled = true; btn.textContent = 'Approving…';
+  const resp = await api('PATCH', `/visitors/${id}/approve/`);
+  if (resp?.message) { toast('Visitor approved and checked in', 'success'); loadVisitors(); }
+  else { toast('Failed to approve', 'error'); btn.disabled = false; btn.textContent = 'Approve'; }
+}
+
+async function rejectVisitor(id, btn) {
+  btn.disabled = true; btn.textContent = 'Rejecting…';
+  const resp = await api('PATCH', `/visitors/${id}/reject/`);
+  if (resp?.message) { toast('Request rejected', 'success'); loadVisitors(); }
+  else { toast('Failed to reject', 'error'); btn.disabled = false; btn.textContent = 'Reject'; }
+}
+
+async function checkOutVisitor(id, btn) {
+  btn.disabled = true; btn.textContent = 'Checking out…';
+  const resp = await api('PATCH', `/visitors/${id}/checkout/`);
+  if (resp?.message) { toast('Visitor checked out', 'success'); loadVisitors(); }
+  else { toast('Failed', 'error'); btn.disabled = false; btn.textContent = 'Check out'; }
+}
+
+loadVisitors();
+</script>
+{% endblock %}

@@ -1,0 +1,24 @@
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environment
+venv/
+env/
+.venv/
+
+# Database (if you use SQLite, do not commit your database)
+db.sqlite3
+
+# Environment variables
+.env
+*.env
+
+# VS Code or IDE settings
+.vscode/
+.idea/
+
+#files
+folder_structure.txt
+structure.txt

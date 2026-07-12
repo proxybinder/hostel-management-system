@@ -1,0 +1,230 @@
+{% extends 'hostel/base.html' %}
+{% block title %}Complaints{% endblock %}
+
+{% block content %}
+<div class="page-header" style="display:flex;align-items:flex-start;justify-content:space-between">
+  <div>
+    <h2>Complaints</h2>
+    <p>Submit and track maintenance requests</p>
+  </div>
+  <button class="btn btn-primary" id="new-complaint-btn" onclick="openModal('complaint-modal')">
+    + New complaint
+  </button>
+</div>
+
+<!-- Filter tabs -->
+<div style="display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap" id="filter-tabs">
+  <button class="btn btn-secondary btn-sm active-filter" onclick="filterComplaints('all', this)">All</button>
+  <button class="btn btn-secondary btn-sm" onclick="filterComplaints('submitted', this)">Submitted</button>
+  <button class="btn btn-secondary btn-sm" onclick="filterComplaints('in_progress', this)">In Progress</button>
+  <button class="btn btn-secondary btn-sm" onclick="filterComplaints('resolved', this)">Resolved</button>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th id="student-col" hidden>Student</th>
+          <th>Category</th>
+          <th>Description</th>
+          <th>Priority</th>
+          <th>Status</th>
+          <th>Submitted</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="complaints-tbody">
+        <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--text-3)"><span class="spinner"></span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Submit complaint modal -->
+<div class="modal-overlay" id="complaint-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Submit a complaint</div>
+      <button class="modal-close" onclick="closeModal('complaint-modal')">✕</button>
+    </div>
+    <div id="complaint-alert"></div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Category</label>
+        <select class="form-control" id="c-category">
+          <option value="plumbing">Plumbing</option>
+          <option value="electrical">Electrical</option>
+          <option value="furniture">Furniture</option>
+          <option value="housekeeping">Housekeeping</option>
+          <option value="internet">Internet / Network</option>
+          <option value="other">Other</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Priority</label>
+        <select class="form-control" id="c-priority">
+          <option value="low">Low</option>
+          <option value="medium" selected>Medium</option>
+          <option value="high">High</option>
+          <option value="urgent">Urgent</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Description</label>
+      <textarea class="form-control" id="c-description" placeholder="Describe the issue in detail…" rows="4"></textarea>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-secondary" onclick="closeModal('complaint-modal')">Cancel</button>
+      <button class="btn btn-primary" id="submit-complaint-btn" onclick="submitComplaint()">Submit</button>
+    </div>
+  </div>
+</div>
+
+<!-- Update status modal (admin) -->
+<div class="modal-overlay" id="status-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Update complaint status</div>
+      <button class="modal-close" onclick="closeModal('status-modal')">✕</button>
+    </div>
+    <input type="hidden" id="status-complaint-id">
+    <div class="form-group">
+      <label class="form-label">New status</label>
+      <select class="form-control" id="new-status">
+        <option value="assigned">Assigned</option>
+        <option value="in_progress">In Progress</option>
+        <option value="resolved">Resolved</option>
+        <option value="closed">Closed</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Resolution note (optional)</label>
+      <textarea class="form-control" id="resolution-note" placeholder="What was done to resolve this…" rows="3"></textarea>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-secondary" onclick="closeModal('status-modal')">Cancel</button>
+      <button class="btn btn-primary" id="update-status-btn" onclick="updateStatus()">Update</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let isAdmin = false;
+let allComplaints = [];
+let currentFilter = 'all';
+
+async function loadComplaints() {
+  const user = getUser();
+  isAdmin = user?.is_staff;
+
+  if (isAdmin) {
+    document.getElementById('student-col').hidden = false;
+    document.getElementById('new-complaint-btn').hidden = true;
+  }
+
+  const data = await api('GET', '/complaints/');
+  allComplaints = Array.isArray(data) ? data : (data?.results || []);
+  renderComplaints();
+}
+
+function filterComplaints(filter, btn) {
+  currentFilter = filter;
+  document.querySelectorAll('#filter-tabs button').forEach(b => b.style.fontWeight = '400');
+  btn.style.fontWeight = '600';
+  renderComplaints();
+}
+
+function renderComplaints() {
+  const filtered = currentFilter === 'all'
+    ? allComplaints
+    : allComplaints.filter(c => c.status === currentFilter);
+
+  const tbody = document.getElementById('complaints-tbody');
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state"><div class="empty-icon">💬</div><p>No complaints found</p></div></td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(c => `
+    <tr>
+      ${isAdmin ? `<td style="font-weight:500">${c.student_name || c.student}</td>` : ''}
+      <td style="text-transform:capitalize">${c.category}</td>
+      <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${c.description}">${c.description}</td>
+      <td>${priorityBadge(c.priority)}</td>
+      <td>${statusBadge(c.status)}</td>
+      <td>${fmtDate(c.created_at)}</td>
+      <td>
+        ${isAdmin && !['resolved','closed'].includes(c.status)
+          ? `<button class="btn btn-secondary btn-sm" onclick="openStatusModal(${c.id}, '${c.status}')">Update</button>`
+          : c.resolution_note
+            ? `<span style="font-size:11px;color:var(--text-3)" title="${c.resolution_note}">Note added</span>`
+            : '<span style="color:var(--text-3);font-size:12px">—</span>'}
+      </td>
+    </tr>`).join('');
+}
+
+function openStatusModal(id, currentStatus) {
+  document.getElementById('status-complaint-id').value = id;
+  document.getElementById('new-status').value = currentStatus;
+  document.getElementById('resolution-note').value = '';
+  openModal('status-modal');
+}
+
+async function updateStatus() {
+  const id = document.getElementById('status-complaint-id').value;
+  const status = document.getElementById('new-status').value;
+  const resolution_note = document.getElementById('resolution-note').value;
+  const btn = document.getElementById('update-status-btn');
+
+  btn.disabled = true; btn.textContent = 'Updating…';
+
+  const resp = await api('PATCH', `/complaints/${id}/status/`, { status, resolution_note });
+
+  if (resp?.id || resp?.status) {
+    toast('Complaint status updated', 'success');
+    closeModal('status-modal');
+    loadComplaints();
+  } else {
+    toast('Update failed', 'error');
+  }
+
+  btn.disabled = false; btn.textContent = 'Update';
+}
+
+async function submitComplaint() {
+  const category = document.getElementById('c-category').value;
+  const priority = document.getElementById('c-priority').value;
+  const description = document.getElementById('c-description').value.trim();
+  const alertEl = document.getElementById('complaint-alert');
+
+  if (!description) {
+    alertEl.innerHTML = `<div class="alert alert-error">Please describe the issue.</div>`;
+    return;
+  }
+
+  const btn = document.getElementById('submit-complaint-btn');
+  btn.disabled = true; btn.textContent = 'Submitting…';
+
+  const resp = await api('POST', '/complaints/', { category, priority, description });
+
+  if (resp?.id) {
+    toast('Complaint submitted successfully', 'success');
+    closeModal('complaint-modal');
+    alertEl.innerHTML = '';
+    document.getElementById('c-description').value = '';
+    loadComplaints();
+  } else {
+    alertEl.innerHTML = `<div class="alert alert-error">Submission failed. Try again.</div>`;
+  }
+
+  btn.disabled = false; btn.textContent = 'Submit';
+}
+
+loadComplaints();
+</script>
+{% endblock %}

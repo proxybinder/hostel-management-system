@@ -1,0 +1,266 @@
+{% extends 'hostel/base.html' %}
+{% block title %}Rooms{% endblock %}
+
+{% block content %}
+<div class="page-header" style="display:flex;align-items:flex-start;justify-content:space-between">
+  <div>
+    <h2>Rooms</h2>
+    <p id="rooms-subtitle">View room availability</p>
+  </div>
+  <div style="display:flex;gap:8px">
+    <button class="btn btn-secondary" id="allocations-btn" hidden onclick="showTab('allocations')">Allocations</button>
+    <button class="btn btn-primary" id="add-room-btn" hidden onclick="openModal('add-room-modal')">+ Add room</button>
+  </div>
+</div>
+
+<!-- Tabs -->
+<div style="display:flex;gap:2px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:3px;width:fit-content;margin-bottom:16px">
+  <button class="btn btn-sm" id="tab-rooms" onclick="showTab('rooms')"
+    style="background:var(--surface);border-color:var(--border)">Rooms</button>
+  <button class="btn btn-sm btn-ghost" id="tab-allocations" onclick="showTab('allocations')"
+    hidden>Allocations</button>
+</div>
+
+<!-- Rooms grid -->
+<div id="rooms-view">
+  <div id="rooms-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">
+    <div class="card" style="text-align:center;padding:32px"><span class="spinner"></span></div>
+  </div>
+</div>
+
+<!-- Allocations table -->
+<div id="allocations-view" hidden>
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-header">
+      <div class="card-title">Allocate a room</div>
+    </div>
+    <div id="alloc-alert"></div>
+    <div class="form-row">
+      <div class="form-group" style="margin-bottom:0">
+        <label class="form-label">Student</label>
+        <select class="form-control" id="alloc-student"></select>
+      </div>
+      <div class="form-group" style="margin-bottom:0">
+        <label class="form-label">Room</label>
+        <select class="form-control" id="alloc-room"></select>
+      </div>
+    </div>
+    <button class="btn btn-primary" style="margin-top:12px" onclick="allocateRoom()">Allocate room</button>
+  </div>
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:14px">Current allocations</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Student</th><th>Room</th><th>Allocated on</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody id="alloc-tbody"><tr><td colspan="5" style="text-align:center;padding:32px"><span class="spinner"></span></td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Add Room Modal -->
+<div class="modal-overlay" id="add-room-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Add new room</div>
+      <button class="modal-close" onclick="closeModal('add-room-modal')">✕</button>
+    </div>
+    <div id="add-room-alert"></div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Room number</label>
+        <input type="text" class="form-control" id="r-number" placeholder="101">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Floor</label>
+        <input type="number" class="form-control" id="r-floor" placeholder="1" min="1">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Type</label>
+        <select class="form-control" id="r-type">
+          <option value="single">Single</option>
+          <option value="double">Double</option>
+          <option value="dormitory">Dormitory</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Capacity</label>
+        <input type="number" class="form-control" id="r-capacity" placeholder="1" min="1">
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Monthly fee (₹)</label>
+      <input type="number" class="form-control" id="r-fee" placeholder="5000">
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-secondary" onclick="closeModal('add-room-modal')">Cancel</button>
+      <button class="btn btn-primary" id="add-room-submit" onclick="addRoom()">Add room</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let isAdmin = false;
+let currentTab = 'rooms';
+
+async function init() {
+  const user = getUser();
+  isAdmin = user?.is_staff;
+
+  // Students are not allowed on the room management page — redirect to dashboard
+  if (!isAdmin) {
+    window.location.href = '/dashboard/';
+    return;
+  }
+
+  document.getElementById('add-room-btn').hidden = false;
+  document.getElementById('tab-allocations').hidden = false;
+  document.getElementById('rooms-subtitle').textContent = 'Manage rooms and allocations';
+
+  loadRooms();
+}
+
+async function loadRooms() {
+  const data = await api('GET', '/rooms/');
+  const rooms = Array.isArray(data) ? data : (data?.results || []);
+  const grid = document.getElementById('rooms-grid');
+
+  if (rooms.length === 0) {
+    grid.innerHTML = `<div style="grid-column:1/-1"><div class="empty-state"><div class="empty-icon">🏠</div><p>No rooms added yet</p></div></div>`;
+    return;
+  }
+
+  grid.innerHTML = rooms.map(r => `
+    <div class="card" style="padding:16px 18px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px">
+        <div>
+          <div style="font-size:18px;font-weight:600;font-family:'DM Mono',monospace">Room ${r.room_number}</div>
+          <div style="font-size:11px;color:var(--text-3);margin-top:2px">Floor ${r.floor} · ${r.room_type}</div>
+        </div>
+        ${statusBadge(r.status)}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;font-size:12.5px">
+        <div style="display:flex;justify-content:space-between">
+          <span style="color:var(--text-2)">Capacity</span>
+          <span style="font-weight:500">${r.occupied_count ?? '?'}/${r.capacity}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between">
+          <span style="color:var(--text-2)">Monthly fee</span>
+          <span style="font-weight:500;font-family:'DM Mono',monospace">₹${parseFloat(r.monthly_fee).toLocaleString()}</span>
+        </div>
+      </div>
+    </div>`).join('');
+}
+
+async function loadAllocations() {
+  const [allocData, studData, roomData] = await Promise.all([
+    api('GET', '/rooms/allocations/'),
+    api('GET', '/students/'),
+    api('GET', '/rooms/'),
+  ]);
+
+  const allocations = Array.isArray(allocData) ? allocData : (allocData?.results || []);
+  const students = Array.isArray(studData) ? studData : (studData?.results || []);
+  const rooms = Array.isArray(roomData) ? roomData : (roomData?.results || []);
+
+  // Populate dropdowns
+  document.getElementById('alloc-student').innerHTML =
+    `<option value="">Select student…</option>` +
+    students.map(s => `<option value="${s.profile_id || s.id}">${s.name} (${s.email})</option>`).join('');
+
+  document.getElementById('alloc-room').innerHTML =
+    `<option value="">Select room…</option>` +
+    rooms.filter(r => r.status === 'available').map(r => `<option value="${r.id}">Room ${r.room_number} (${r.room_type})</option>`).join('');
+
+  const tbody = document.getElementById('alloc-tbody');
+  if (allocations.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state"><div class="empty-icon">🔑</div><p>No allocations yet</p></div></td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = allocations.map(a => `
+    <tr>
+      <td style="font-weight:500">${a.student_name || a.student}</td>
+      <td style="font-family:'DM Mono',monospace">Room ${a.room_number || a.room}</td>
+      <td>${fmtDate(a.alloc_date)}</td>
+      <td>${statusBadge(a.status)}</td>
+      <td>
+        ${a.status === 'active'
+          ? `<button class="btn btn-danger btn-sm" onclick="vacateRoom(${a.id}, this)">Vacate</button>`
+          : '<span style="color:var(--text-3);font-size:12px">—</span>'}
+      </td>
+    </tr>`).join('');
+}
+
+function showTab(tab) {
+  currentTab = tab;
+  document.getElementById('rooms-view').hidden = tab !== 'rooms';
+  document.getElementById('allocations-view').hidden = tab !== 'allocations';
+  document.getElementById('tab-rooms').style.background = tab === 'rooms' ? 'var(--surface)' : 'transparent';
+  document.getElementById('tab-rooms').style.borderColor = tab === 'rooms' ? 'var(--border)' : 'transparent';
+  document.getElementById('tab-allocations').style.background = tab === 'allocations' ? 'var(--surface)' : 'transparent';
+  document.getElementById('tab-allocations').style.borderColor = tab === 'allocations' ? 'var(--border)' : 'transparent';
+  if (tab === 'allocations') loadAllocations();
+  if (tab === 'rooms') loadRooms();
+}
+
+async function addRoom() {
+  const payload = {
+    room_number: document.getElementById('r-number').value,
+    floor: parseInt(document.getElementById('r-floor').value),
+    room_type: document.getElementById('r-type').value,
+    capacity: parseInt(document.getElementById('r-capacity').value),
+    monthly_fee: parseFloat(document.getElementById('r-fee').value),
+  };
+  const alertEl = document.getElementById('add-room-alert');
+  if (!payload.room_number || !payload.floor || !payload.capacity || !payload.monthly_fee) {
+    alertEl.innerHTML = `<div class="alert alert-error">Please fill all fields.</div>`;
+    return;
+  }
+  const btn = document.getElementById('add-room-submit');
+  btn.disabled = true; btn.textContent = 'Adding…';
+  const resp = await api('POST', '/rooms/', payload);
+  if (resp?.id) {
+    toast('Room added', 'success');
+    closeModal('add-room-modal');
+    loadRooms();
+  } else {
+    alertEl.innerHTML = `<div class="alert alert-error">${JSON.stringify(resp) || 'Failed'}</div>`;
+  }
+  btn.disabled = false; btn.textContent = 'Add room';
+}
+
+async function allocateRoom() {
+  const student = document.getElementById('alloc-student').value;
+  const room = document.getElementById('alloc-room').value;
+  const alertEl = document.getElementById('alloc-alert');
+  if (!student || !room) {
+    alertEl.innerHTML = `<div class="alert alert-error">Select both student and room.</div>`;
+    return;
+  }
+  const resp = await api('POST', '/rooms/allocations/', { student: parseInt(student), room: parseInt(room) });
+  if (resp?.id) {
+    toast('Room allocated successfully', 'success');
+    alertEl.innerHTML = '';
+    loadAllocations();
+  } else {
+    alertEl.innerHTML = `<div class="alert alert-error">${resp?.detail || JSON.stringify(resp) || 'Allocation failed'}</div>`;
+  }
+}
+
+async function vacateRoom(id, btn) {
+  if (!confirm('Mark this allocation as vacated?')) return;
+  btn.disabled = true; btn.textContent = 'Vacating…';
+  const resp = await api('PATCH', `/rooms/allocations/${id}/`, { status: 'vacated', vacate_date: new Date().toISOString().slice(0,10) });
+  if (resp?.id) { toast('Room vacated', 'success'); loadAllocations(); }
+  else { toast('Failed to vacate', 'error'); btn.disabled = false; btn.textContent = 'Vacate'; }
+}
+
+init();
+</script>
+{% endblock %}

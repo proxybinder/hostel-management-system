@@ -1,0 +1,272 @@
+{% extends 'hostel/base.html' %}
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+<div class="page-header" style="display:flex; justify-content:space-between; align-items: flex-start;">
+  <div>
+    <h2 id="welcome-heading">Dashboard</h2>
+    <p id="welcome-sub">Loading your overview…</p>
+  </div>
+  
+  {% if not user.is_staff %}
+  <div class="actions" style="display:flex; gap:8px;">
+    <a href="/complaints/" class="btn btn-primary btn-sm">Report Issue</a>
+    <a href="/visitors/" class="btn btn-secondary btn-sm">Request Visitor</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="stats-grid" id="stats-grid">
+  <div class="stat-card"><div class="stat-label">Loading</div><div class="stat-value">—</div></div>
+  <div class="stat-card"><div class="stat-label">Loading</div><div class="stat-value">—</div></div>
+  <div class="stat-card"><div class="stat-label">Loading</div><div class="stat-value">—</div></div>
+  <div class="stat-card"><div class="stat-label">Loading</div><div class="stat-value">—</div></div>
+</div>
+
+<div class="grid-2" style="gap:16px">
+  <div class="card" id="room-card">
+    <div class="card-header">
+      <div>
+        <div class="card-title" id="room-card-title">My Room</div>
+        <div class="card-subtitle" id="room-card-sub">Current allocation</div>
+      </div>
+    </div>
+    <div id="room-info"><div class="empty-state"><div class="empty-icon">🛏</div><p>Loading…</p></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <div class="card-title">Recent Complaints</div>
+        <div class="card-subtitle">Latest updates</div>
+      </div>
+      <a href="/complaints/" class="btn btn-secondary btn-sm">View all</a>
+    </div>
+    <div id="recent-complaints"><div class="empty-state"><p>Loading…</p></div></div>
+  </div>
+</div>
+
+<!-- Admin: Global Fee Records -->
+<div class="card admin-only" style="margin-top:16px; display:none;" id="admin-fees-card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Global Fee Records</div>
+      <div class="card-subtitle">Recent transactions (All students)</div>
+    </div>
+    <a href="/fees/" class="btn btn-secondary btn-sm">Manage all fees</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Student</th><th>Amount</th><th>Due Date</th><th>Status</th></tr></thead>
+      <tbody id="fees-tbody"><tr><td colspan="4" style="text-align:center;color:var(--text-3)">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Student: Pending Fee Payments -->
+<div class="card student-only" style="margin-top:16px;" id="student-fees-card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Pending Fees</div>
+      <div class="card-subtitle">Outstanding payments</div>
+    </div>
+    <a href="/fees/" class="btn btn-secondary btn-sm">View all</a>
+  </div>
+  <div id="fees-list"><div class="empty-state"><p>Loading…</p></div></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadDashboard() {
+  const user = getUser();
+  if (!user) return;
+
+  document.getElementById('welcome-heading').textContent = `Good day, ${user.name.split(' ')[0]}`;
+  document.getElementById('welcome-sub').textContent = user.is_staff
+    ? 'System Management Overview'
+    : 'Your Residency Overview';
+
+  if (user.is_staff) {
+    await loadAdminDashboard();
+  } else {
+    await loadStudentDashboard(user);
+  }
+}
+
+async function loadAdminDashboard() {
+  const [stats, fees, complaints] = await Promise.all([
+    api('GET', '/students/admin/stats/'),
+    api('GET', '/fees/'),
+    api('GET', '/complaints/'),
+  ]);
+
+  // Set admin room card labels
+  document.getElementById('room-card-title').textContent = 'Hostel Occupancy';
+  document.getElementById('room-card-sub').textContent = 'System status';
+
+  // Update Stats Grid
+  document.getElementById('stats-grid').innerHTML = `
+    <div class="stat-card">
+      <div class="stat-label">Active Students</div>
+      <div class="stat-value">${stats?.total_students ?? '0'}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Available Rooms</div>
+      <div class="stat-value">${stats?.available_rooms ?? '0'}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Full Rooms</div>
+      <div class="stat-value">${stats?.full_rooms ?? '0'}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Pending Issues</div>
+      <div class="stat-value">${stats?.open_complaints ?? '0'}</div>
+    </div>`;
+
+  // Admin Room Summary
+  document.getElementById('room-info').innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:12px; padding: 4px 0;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:13px;color:var(--text-2)">Total Capacity</span>
+        <span style="font-weight:600">${(stats?.available_rooms || 0) + (stats?.full_rooms || 0)}</span>
+      </div>
+      <button onclick="location.href='/rooms/'" class="btn btn-primary" style="width:100%; justify-content:center; margin-top:8px">Room Management</button>
+    </div>`;
+
+  // Render Complaints and Fees (Logic remains consistent with your previous version)
+  renderRecentComplaints(complaints);
+  renderAdminFees(fees);
+}
+
+async function loadStudentDashboard(user) {
+  const [allocations, fees, complaints] = await Promise.all([
+    api('GET', '/rooms/allocations/').catch(() => []),
+    api('GET', '/fees/'),
+    api('GET', '/complaints/'),
+  ]);
+
+  const fList = Array.isArray(fees) ? fees : (fees?.results || []);
+  const pending = fList.filter(f => f.status === 'pending');
+  const overdue = fList.filter(f => f.status === 'overdue');
+  const cList = Array.isArray(complaints) ? complaints : (complaints?.results || []);
+  const open = cList.filter(c => !['resolved','closed'].includes(c.status));
+
+  document.getElementById('stats-grid').innerHTML = `
+    <div class="stat-card">
+      <div class="stat-label">Unpaid Fees</div>
+      <div class="stat-value">${pending.length}</div>
+      <div class="stat-note">₹${pending.reduce((s,f)=>s+parseFloat(f.amount),0).toLocaleString()} total</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Overdue</div>
+      <div class="stat-value" style="color:var(--danger)">${overdue.length}</div>
+      <div class="stat-note">Immediate action req.</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Active Issues</div>
+      <div class="stat-value">${open.length}</div>
+      <div class="stat-note">Staff are working on it</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Payment History</div>
+      <div class="stat-value">${fList.filter(f=>f.status==='paid').length}</div>
+      <div class="stat-note">Verified receipts</div>
+    </div>`;
+
+  renderStudentRoomInfo(allocations);
+  renderRecentComplaints(complaints);
+  renderStudentFees(fList);
+}
+
+function renderStudentFees(fList) {
+  const unpaid = fList.filter(f => f.status === 'pending' || f.status === 'overdue');
+  const container = document.getElementById('student-fees-card');
+  if (!container) return;
+
+  if (unpaid.length === 0) {
+    container.querySelector('#fees-list').innerHTML =
+      `<div class="empty-state"><div class="empty-icon">✅</div><p>All fees paid — you're up to date!</p></div>`;
+    return;
+  }
+
+  container.querySelector('#fees-list').innerHTML = unpaid.map(f => `
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)">
+      <div>
+        <div style="font-size:13px;font-weight:600">${f.description || 'Hostel Fee'}</div>
+        <div style="font-size:11px;color:var(--text-3)">Due: ${fmtDate(f.due_date)}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <span style="font-weight:600;font-family:'DM Mono',monospace">₹${parseFloat(f.amount).toLocaleString()}</span>
+        ${statusBadge(f.status)}
+        <button class="btn btn-primary btn-sm" id="pay-btn-${f.id}" onclick="dashPayFee(${f.id})">Pay now</button>
+      </div>
+    </div>`).join('');
+}
+
+async function dashPayFee(id) {
+  const btn = document.getElementById(`pay-btn-${id}`);
+  btn.disabled = true; btn.textContent = 'Processing…';
+  const resp = await api('POST', `/fees/${id}/pay/`);
+  if (resp?.receipt_no) {
+    toast(`Payment successful — ${resp.receipt_no}`, 'success');
+    loadDashboard();
+  } else {
+    toast(resp?.error || 'Payment failed', 'error');
+    btn.disabled = false; btn.textContent = 'Pay now';
+  }
+}
+
+// Helper functions to keep logic organized
+function renderRecentComplaints(complaints) {
+  const cList = Array.isArray(complaints) ? complaints : (complaints?.results || []);
+  const recent = cList.slice(0, 5);
+  document.getElementById('recent-complaints').innerHTML = recent.length === 0
+    ? `<div class="empty-state"><p>No active complaints</p></div>`
+    : recent.map(c => `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)">
+        <div>
+          <div style="font-size:13px;font-weight:600;text-transform:capitalize">${c.category}</div>
+          <div style="font-size:11px;color:var(--text-3)">${fmtDate(c.created_at)}</div>
+        </div>
+        ${statusBadge(c.status)}
+      </div>`).join('');
+}
+
+function renderAdminFees(fees) {
+  const fList = Array.isArray(fees) ? fees : (fees?.results || []);
+  const tbody = document.getElementById('fees-tbody');
+  if (tbody) {
+    tbody.innerHTML = fList.slice(0, 5).map(f => `
+      <tr>
+        <td style="font-weight:500">${f.student_name || 'Student'}</td>
+        <td style="font-family:'DM Mono'">₹${f.amount}</td>
+        <td>${fmtDate(f.due_date)}</td>
+        <td>${statusBadge(f.status)}</td>
+      </tr>`).join('') || '<tr><td colspan="4" style="text-align:center">No records</td></tr>';
+  }
+}
+
+function renderStudentRoomInfo(allocations) {
+  const myAlloc = (Array.isArray(allocations) ? allocations : []).find(a => a.status === 'active');
+  const roomEl = document.getElementById('room-info');
+  if (myAlloc) {
+    roomEl.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--border)">
+          <span style="color:var(--text-2);font-size:13px">Assigned Room</span>
+          <span style="font-weight:600;font-family:'DM Mono'">${myAlloc.room_number || 'N/A'}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;">
+          <span style="color:var(--text-2);font-size:13px">Status</span>
+          ${statusBadge(myAlloc.status)}
+        </div>
+      </div>`;
+  } else {
+    roomEl.innerHTML = `<div class="empty-state"><p>No room assigned yet.</p></div>`;
+  }
+}
+
+loadDashboard();
+</script>
+{% endblock %}
